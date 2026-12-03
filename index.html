@@ -228,6 +228,22 @@ td.n,th.n{text-align:right}
       <div class="hint" id="storageInfo"></div>
     </div>
     <div class="card">
+      <h2>Telegram <small id="tgStatus"></small></h2>
+      <div class="hint">Каждый сохранённый визит вместе с фото автоматически уходит в группу и вам лично. Без интернета визиты ждут в очереди и отправятся сами, когда связь появится. Токен бота выдаёт администратор.</div>
+      <label class="f">Токен бота<input id="tg_token" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="123456789:AA…"></label>
+      <button class="btn" type="button" id="tgCheckBtn">Проверить токен</button>
+      <label class="f">Ваше имя (будет в сообщениях)<input id="tg_auditor" autocomplete="off"></label>
+      <div class="group-h">Группа</div>
+      <div class="row"><span id="tgGroupInfo" class="muted" style="flex:1 1 140px">Не выбрана</span><button class="btn small" type="button" id="tgUnGroup" hidden>Отвязать</button><button class="btn small" type="button" id="tgFindGroup">Найти группу</button></div>
+      <div id="tgGroups" class="col"></div>
+      <div class="hint">Добавьте бота в группу и отправьте в группе команду <b>/start@<span class="tgBotName">имя_бота</span></b>, затем нажмите «Найти группу».</div>
+      <div class="group-h">Лично мне</div>
+      <div class="row"><span id="tgMeInfo" class="muted" style="flex:1 1 140px">Не привязано</span><button class="btn small" type="button" id="tgUnMe" hidden>Отвязать</button><button class="btn small" type="button" id="tgLinkMe">Привязать</button></div>
+      <div class="hint" id="tgLinkHint" hidden></div>
+      <div class="row"><button class="btn" type="button" id="tgTest">Тестовое сообщение</button><button class="btn" type="button" id="tgFlushBtn">Отправить очередь</button></div>
+      <div class="hint" id="tgQueueInfo"></div>
+    </div>
+    <div class="card">
       <h2>Список товаров</h2>
       <div class="hint">Одна позиция на строку. Строка с # в начале — название группы.</div>
       <textarea id="s_products" style="min-height:320px"></textarea>
@@ -453,11 +469,13 @@ async function save(){
   const doc=draftToDoc();const now=Date.now();
   if(editingId){const old=visits.find(v=>v.id===editingId);doc.id=editingId;doc.createdAt=old?.createdAt||now}else{doc.id="v"+uid();doc.createdAt=now}
   doc.updatedAt=now;
+  if(tgReady()){const old=editingId?visits.find(v=>v.id===editingId):null;doc.tgPending=true;doc.tgState={};doc.tgEdited=!!(old&&(old.tgSent||old.tgEdited||(old.tgState&&Object.keys(old.tgState).length)))}
   try{await dbPut("visits",doc)}catch(e){toast("Не удалось сохранить — в телефоне мало места");return}
   toast(editingId?"Изменения сохранены":"Визит сохранён");
   const keep={date:draft.date,district:draft.district,agent:draft.agent,merch:draft.merch};
   draft=Object.assign(blankDraft(),editingId?{}:keep);editingId=null;saveDraft();
   await loadVisits();renderForm();window.scrollTo({top:0});cleanupPhotos();
+  tgFlush();
 }
 $("saveBtn").onclick=save;
 let confirmNew=false;
@@ -480,13 +498,14 @@ async function cleanupPhotos(){try{const used=new Set();visits.forEach(v=>(v.pho
 
 // ---------- list ----------
 async function loadVisits(){visits=(await dbAll("visits")).sort((a,b)=>(b.date||"").localeCompare(a.date||"")||b.createdAt-a.createdAt);fillDatalists();updateState()}
-function updateState(){$("cnt").textContent=visits.length?"("+visits.length+")":"";$("state").textContent=visits.length?visits.length+" визитов · хранится в телефоне":"Хранится в телефоне · работает без интернета"}
+function updateState(){$("cnt").textContent=visits.length?"("+visits.length+")":"";const q=visits.filter(v=>v.tgPending).length;$("state").textContent=(visits.length?visits.length+" визитов · хранится в телефоне":"Хранится в телефоне · работает без интернета")+(q?" · в очереди TG: "+q:"")}
+const tgChip=v=>v.tgPending?(v.tgErr?'<span class="chip bad">TG: ошибка</span>':'<span class="chip warn">TG: в очереди</span>'):v.tgSent?'<span class="chip ok">TG ✓</span>':"";
 function renderList(){
   const d=$("listDistrict").value,q=$("listSearch").value.trim().toLowerCase();
   if(!visits.length){$("visitList").innerHTML=`<div class="empty"><b>Визитов пока нет</b>Заполните вкладку «Визит» в первой точке и нажмите «Сохранить визит».</div>`;return}
   const arr=visits.filter(v=>(!d||v.district===d)&&(!q||((v.legal||"")+" "+(v.place||"")+" "+(v.agent||"")+" "+(v.merch||"")).toLowerCase().includes(q)));
   if(!arr.length){$("visitList").innerHTML=`<div class="empty">Ничего не найдено</div>`;return}
-  $("visitList").innerHTML=arr.map(v=>{const m=metrics(v);return`<button type="button" class="visit" data-id="${esc(v.id)}"><div class="t">${esc(v.legal||v.place||"Без названия")}</div><div class="m">${esc(v.date||"")} · ${esc(v.district||"")}${v.place&&v.legal?" · "+esc(v.place):""}</div><div class="row"><span class="chip ${lvl(m.presence)}">Наличие ${fmtP(m.presence)}</span><span class="chip">Полка ${m.share!=null?m.share+"%":"—"}</span><span class="chip ${lvl(m.merch)}">Мерч ${fmtP(m.merch)}</span>${(v.photos||[]).length?`<span class="chip">📷 ${(v.photos||[]).length}</span>`:""}</div></button>`}).join("");
+  $("visitList").innerHTML=arr.map(v=>{const m=metrics(v);return`<button type="button" class="visit" data-id="${esc(v.id)}"><div class="t">${esc(v.legal||v.place||"Без названия")}</div><div class="m">${esc(v.date||"")} · ${esc(v.district||"")}${v.place&&v.legal?" · "+esc(v.place):""}</div><div class="row"><span class="chip ${lvl(m.presence)}">Наличие ${fmtP(m.presence)}</span><span class="chip">Полка ${m.share!=null?m.share+"%":"—"}</span><span class="chip ${lvl(m.merch)}">Мерч ${fmtP(m.merch)}</span>${(v.photos||[]).length?`<span class="chip">📷 ${(v.photos||[]).length}</span>`:""}${tgChip(v)}</div></button>`}).join("");
 }
 $("visitList").addEventListener("click",e=>{const b=e.target.closest(".visit");if(b)openVisit(b.dataset.id)});
 $("listDistrict").onchange=renderList;$("listSearch").oninput=renderList;
@@ -602,6 +621,7 @@ $("restoreIn").onchange=async e=>{
   try{const files=unzip(await f.arrayBuffer());if(!files["data.json"])throw new Error("Это не копия приложения");
     const data=JSON.parse(new TextDecoder().decode(files["data.json"]));let added=0,updated=0;
     for(const v of data.visits||[]){const cur=visits.find(x=>x.id===v.id);if(cur&&cur.updatedAt>=v.updatedAt)continue;
+      delete v.tgPending;delete v.tgErr;delete v.tgState;
       for(const p of v.photos||[]){const b=files["photos/"+p.id+".jpg"];if(b)await dbPut("photos",{id:p.id,blob:new Blob([b],{type:"image/jpeg"}),created:Date.now()})}
       await dbPut("visits",v);cur?updated++:added++}
     if(!visits.length&&data.cfg){lsSet("audit_cfg",data.cfg);applyCfg(data.cfg);fillSelects();fillSettings()}
@@ -622,6 +642,159 @@ $("shareFile").onclick=async()=>{try{await navigator.share({files:[curFile],titl
 $("closeFile").onclick=()=>{$("fileModal").hidden=true};
 $("fileModal").onclick=e=>{if(e.target.id==="fileModal")$("fileModal").hidden=true};
 
+// ---------- telegram ----------
+// Calls go straight from the phone to api.telegram.org. Only "simple" POSTs with FormData and no custom headers:
+// the Bot API allows any origin but does not answer CORS preflight requests. POST also keeps sw.js from caching them.
+let tg=lsGet("audit_tg",{});
+const tgSave=()=>lsSet("audit_tg",tg);
+const tgTargets=()=>[...new Set([tg.groupId,tg.meId].filter(Boolean).map(String))];
+const tgReady=()=>!!(tg.token&&tgTargets().length);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+class TgErr extends Error{constructor(m,code,params){super(m);this.code=code;this.params=params||{}}}
+async function tgCall(method,params,files,token){
+  const fd=new FormData();
+  Object.entries(params||{}).forEach(([k,v])=>{if(v!=null)fd.append(k,typeof v==="object"?JSON.stringify(v):String(v))});
+  (files||[]).forEach(f=>fd.append(f.field,f.blob,f.name));
+  let r,j;
+  try{r=await fetch("https://api.telegram.org/bot"+(token||tg.token)+"/"+method,{method:"POST",body:fd})}catch(e){throw new TgErr("Нет связи с Telegram",0)}
+  try{j=await r.json()}catch(e){throw new TgErr("Telegram ответил "+r.status,r.status)}
+  if(!j.ok){const d=j.description||"";const ru=j.error_code===401||j.error_code===404?"Неверный токен бота":/chat not found/i.test(d)?"Чат не найден — бот не добавлен или его удалили":/blocked by the user/i.test(d)?"Вы остановили бота — откройте его и нажмите «Старт»":/kicked|not a member/i.test(d)?"Бота удалили из группы":d||"Ошибка "+r.status;throw new TgErr(ru,j.error_code||r.status,j.parameters)}
+  return j.result;
+}
+async function tgSafe(method,params,files){
+  for(let i=0;;i++){
+    try{return await tgCall(method,params,files)}
+    catch(e){
+      if(e.code===429&&i<4){await sleep(((e.params.retry_after||3)+1)*1000);continue}
+      const mig=e.params.migrate_to_chat_id;
+      if(mig&&params.chat_id!=null&&String(params.chat_id)===String(tg.groupId)&&i<4){tg.groupId=String(mig);tgSave();params=Object.assign({},params,{chat_id:mig});continue}
+      throw e;
+    }
+  }
+}
+function tgText(v){
+  const m=metrics(v),e=esc,cut=s=>s.length>1000?s.slice(0,1000)+"…":s,L=[];
+  L.push((v.tgEdited?"✏️ <b>Визит обновлён</b>":"📋 <b>Визит</b>")+" · "+e(v.date||""));
+  L.push("<b>"+e(v.legal||v.place||"Без названия")+"</b>");
+  L.push("📍 "+e([v.district,v.legal?v.place:""].filter(Boolean).join(" · ")));
+  const c=[v.type,v.phone,v.contact].filter(Boolean);if(c.length)L.push("🏪 "+e(c.join(" · ")));
+  const p=[tg.auditor&&"Аудитор: "+tg.auditor,v.agent&&"Агент: "+v.agent,v.merch&&"Мерч: "+v.merch].filter(Boolean);if(p.length)L.push("👤 "+e(p.join(" · ")));
+  L.push("");
+  L.push("📦 Наличие: <b>"+(m.yes+m.no?m.yes+"/"+(m.yes+m.no)+" ("+fmtP(m.presence)+")":"—")+"</b>");
+  L.push("📏 Доля полки: <b>"+(m.share!=null?m.share+"%":"—")+"</b>"+(v.total?" ("+(v.our??0)+" из "+v.total+")":""));
+  L.push("🧹 Мерчендайзинг: <b>"+(m.cy+m.cn?m.cy+"/"+(m.cy+m.cn)+" ("+fmtP(m.merch)+")":"—")+"</b>");
+  if(m.notShown.length)L.push("","⚠️ <b>На складе есть, на полке нет → мерчендайзер:</b> "+e(m.notShown.join(", ")));
+  if(m.oos.length)L.push("","❌ <b>Нет ни на полке, ни на складе → агент:</b> "+e(m.oos.join(", ")));
+  if(m.failed.length)L.push("","🚫 <b>Нарушения мерча:</b> "+e(m.failed.join(", ")));
+  if(v.cprod)L.push("","💬 <b>Продукт:</b> "+e(cut(v.cprod)));
+  if(v.cstaff)L.push("","💬 <b>Сотрудники:</b> "+e(cut(v.cstaff)));
+  if((v.photos||[]).length)L.push("","📷 Фото: "+v.photos.length);
+  return L.join("\n");
+}
+// Writes progress back only if the visit was not edited or deleted meanwhile (otherwise the new version is queued on its own).
+async function patchVisit(id,rev,fn){const x=await dbGet("visits",id);if(!x||x.updatedAt!==rev)return false;fn(x);await dbPut("visits",x);const i=visits.findIndex(v=>v.id===id);if(i>=0)visits[i]=x;return true}
+async function tgSendVisit(v){
+  const st=JSON.parse(JSON.stringify(v.tgState||{})),photos=v.photos||[];
+  for(const chat of tgTargets()){
+    const s=st[chat]||(st[chat]={ph:0});
+    if(!s.msg){
+      const r=await tgSafe("sendMessage",{chat_id:chat,text:tgText(v),parse_mode:"HTML",link_preview_options:{is_disabled:true}});
+      s.msg=r.message_id;s.ph=0;if(!await patchVisit(v.id,v.updatedAt,x=>{x.tgState=st}))return false;
+    }
+    while(s.ph<photos.length){
+      const chunk=photos.slice(s.ph,s.ph+10),files=[];
+      for(let i=0;i<chunk.length;i++){const r=await dbGet("photos",chunk[i].id);if(r)files.push({field:"f"+i,blob:r.blob,name:"photo"+(s.ph+i+1)+".jpg",tag:chunk[i].tag})}
+      const reply={message_id:s.msg,allow_sending_without_reply:true};
+      if(files.length===1)await tgSafe("sendPhoto",{chat_id:chat,caption:files[0].tag||null,reply_parameters:reply},[{field:"photo",blob:files[0].blob,name:files[0].name}]);
+      else if(files.length>1)await tgSafe("sendMediaGroup",{chat_id:chat,media:files.map(f=>({type:"photo",media:"attach://"+f.field,caption:f.tag||undefined})),reply_parameters:reply},files);
+      s.ph+=chunk.length;if(!await patchVisit(v.id,v.updatedAt,x=>{x.tgState=st}))return false;
+    }
+  }
+  return patchVisit(v.id,v.updatedAt,x=>{x.tgState=st;x.tgPending=false;delete x.tgErr;x.tgSent=Date.now()});
+}
+let tgBusy=false;
+async function tgFlush(manual){
+  if(tgBusy||!idb)return;
+  if(!tgReady()){if(manual)toast("Сначала укажите токен и привяжите группу или себя");return}
+  if(!manual&&navigator.onLine===false)return;
+  tgBusy=true;let sent=0,err=null;
+  try{
+    const q=visits.filter(v=>v.tgPending&&(manual||!v.tgErr)).sort((a,b)=>a.updatedAt-b.updatedAt);
+    if(manual&&!q.length)toast("Очередь пуста — всё отправлено");
+    for(const v of q){
+      try{if(await tgSendVisit(v))sent++}
+      catch(e){err=e;if(e.code===0)break;await patchVisit(v.id,v.updatedAt,x=>{x.tgErr=e.message});if(e.code===401||e.code===404)break}
+    }
+  }finally{tgBusy=false}
+  updateState();tgRenderSettings();if(!$("tab-list").hidden)renderList();
+  if(err&&(manual||err.code!==0))toast("Telegram: "+err.message);
+  else if(sent)toast("📨 Отправлено в Telegram: "+sent);
+}
+async function tgUpdates(){return tgSafe("getUpdates",{offset:-100,timeout:0,allowed_updates:["message","my_chat_member"]})}
+function tgRenderSettings(){
+  [["tg_token",tg.token],["tg_auditor",tg.auditor]].forEach(([id,v])=>{if(document.activeElement!==$(id))$(id).value=v||""});
+  $("tgStatus").innerHTML=tg.botName?`<span class="chip ok">@${esc(tg.botName)}</span>`:tg.token?'<span class="chip warn">не проверен</span>':"";
+  document.querySelectorAll(".tgBotName").forEach(x=>x.textContent=tg.botName||"имя_бота");
+  $("tgGroupInfo").textContent=tg.groupId?(tg.groupTitle||"Группа")+" ✓":"Не выбрана";$("tgUnGroup").hidden=!tg.groupId;
+  $("tgMeInfo").textContent=tg.meId?(tg.meName||"Привязано")+" ✓":"Не привязано";$("tgUnMe").hidden=!tg.meId;
+  const q=visits.filter(v=>v.tgPending),bad=q.filter(v=>v.tgErr);
+  $("tgQueueInfo").textContent=!tgReady()?"Отправка выключена: нужен токен и хотя бы один получатель.":q.length?"В очереди: "+q.length+(bad.length?" (с ошибкой: "+bad.length+" — "+bad[0].tgErr+")":""):"Очередь пуста.";
+}
+async function tgCheck(){
+  const t=$("tg_token").value.trim();if(!t){toast("Введите токен");return false}
+  try{const me=await tgCall("getMe",{},null,t);tg.token=t;tg.botName=me.username;tgSave();tgRenderSettings();toast("Бот @"+me.username+" подключён");return true}
+  catch(e){toast(e.message);return false}
+}
+$("tg_token").addEventListener("change",()=>{const t=$("tg_token").value.trim();if(t!==tg.token){tg.token=t;tg.botName="";tgSave();tgRenderSettings();if(t)tgCheck()}});
+$("tg_auditor").addEventListener("input",e=>{tg.auditor=e.target.value.trim();tgSave()});
+$("tgCheckBtn").onclick=tgCheck;
+$("tgFindGroup").onclick=async()=>{
+  if(!tg.token){toast("Сначала введите токен");return}
+  const btn=$("tgFindGroup");btn.disabled=true;
+  try{
+    const ups=await tgUpdates(),m=new Map();
+    ups.forEach(u=>{const c=(u.message||u.my_chat_member||{}).chat;if(c&&(c.type==="group"||c.type==="supergroup"))m.set(String(c.id),c.title||String(c.id))});
+    if(!m.size){$("tgGroups").innerHTML=`<div class="issue">Группа не найдена. Отправьте в группе команду <b>/start@${esc(tg.botName||"имя_бота")}</b> и нажмите «Найти группу» ещё раз.</div>`;return}
+    $("tgGroups").innerHTML=[...m].map(([id,t])=>`<button class="btn" type="button" data-id="${esc(id)}" data-t="${esc(t)}">Выбрать: ${esc(t)}</button>`).join("");
+  }catch(e){toast(e.message)}finally{btn.disabled=false}
+};
+$("tgGroups").addEventListener("click",async e=>{
+  const b=e.target.closest("button[data-id]");if(!b)return;
+  tg.groupId=b.dataset.id;tg.groupTitle=b.dataset.t;tgSave();$("tgGroups").innerHTML="";tgRenderSettings();
+  try{await tgSafe("sendMessage",{chat_id:tg.groupId,text:"✅ Группа подключена к «Аудит ТТ»"+(tg.auditor?" ("+tg.auditor+")":"")});toast("Группа подключена")}catch(err){toast(err.message)}
+});
+$("tgUnGroup").onclick=()=>{delete tg.groupId;delete tg.groupTitle;tgSave();tgRenderSettings()};
+$("tgUnMe").onclick=()=>{delete tg.meId;delete tg.meName;tgSave();tgRenderSettings()};
+let linking=false;
+$("tgLinkMe").onclick=async()=>{
+  if(!tg.botName){toast("Сначала нажмите «Проверить токен»");return}
+  if(linking)return;linking=true;
+  const code="link"+uid(),hint=$("tgLinkHint");
+  window.open("https://t.me/"+tg.botName+"?start="+code,"_blank");
+  hint.hidden=false;hint.textContent="Нажмите «Старт» в боте и вернитесь сюда. Жду подтверждения…";
+  try{
+    const end=Date.now()+180000;
+    while(Date.now()<end){
+      let ups=[];try{ups=await tgUpdates()}catch(e){if(e.code===401||e.code===404)throw e}
+      const u=ups.find(u=>u.message&&u.message.chat&&u.message.chat.type==="private"&&u.message.text==="/start "+code);
+      if(u){const c=u.message.chat;tg.meId=String(c.id);tg.meName=[c.first_name,c.last_name].filter(Boolean).join(" ")||c.username||"Привязано";tgSave();tgRenderSettings();
+        hint.textContent="Готово: визиты будут приходить вам в личку бота.";
+        tgSafe("sendMessage",{chat_id:tg.meId,text:"✅ Привязано. Сюда будут приходить ваши визиты из «Аудит ТТ»."}).catch(()=>{});return}
+      await sleep(2500);
+    }
+    hint.textContent="Не дождался нажатия «Старт». Нажмите «Привязать» ещё раз.";
+  }catch(e){hint.textContent=e.message}finally{linking=false}
+};
+$("tgTest").onclick=async()=>{
+  if(!tgReady()){toast("Сначала укажите токен и привяжите группу или себя");return}
+  let ok=0;for(const chat of tgTargets()){try{await tgSafe("sendMessage",{chat_id:chat,text:"🔔 Тест «Аудит ТТ»"+(tg.auditor?" — "+tg.auditor:"")});ok++}catch(e){toast(e.message)}}
+  if(ok)toast("Тест отправлен: "+ok+" из "+tgTargets().length);
+};
+$("tgFlushBtn").onclick=()=>tgFlush(true);
+window.addEventListener("online",()=>tgFlush());
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")tgFlush()});
+setInterval(()=>{if(document.visibilityState==="visible")tgFlush()},60000);
+
 // ---------- settings ----------
 function fillSettings(){$("s_products").value=cfg.products;$("s_merch").value=cfg.merch;$("s_types").value=cfg.types}
 $("saveSettings").onclick=()=>{const c={products:$("s_products").value.trim(),merch:$("s_merch").value.trim(),types:$("s_types").value.trim()};
@@ -631,7 +804,7 @@ $("saveSettings").onclick=()=>{const c={products:$("s_products").value.trim(),me
 // ---------- tabs ----------
 function showTab(t){document.querySelectorAll(".tabs button").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===t)));
   ["form","list","sum","set"].forEach(x=>{$("tab-"+x).hidden=x!==t});$("formBar").hidden=t!=="form";
-  if(t==="list")renderList();if(t==="sum")renderSummary();if(t==="set")showStorage();window.scrollTo({top:0})}
+  if(t==="list")renderList();if(t==="sum")renderSummary();if(t==="set"){showStorage();tgRenderSettings()}window.scrollTo({top:0})}
 document.querySelector(".tabs").addEventListener("click",e=>{const b=e.target.closest("button[data-tab]");if(b)showTab(b.dataset.tab)});
 
 // ---------- boot ----------
@@ -640,7 +813,7 @@ document.querySelector(".tabs").addEventListener("click",e=>{const b=e.target.cl
   try{idb=await openDb()}catch(e){$("state").textContent="Хранилище недоступно (приватный режим?)";renderForm();return}
   try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist()}catch(e){}
   await loadVisits();
-  renderForm();cleanupPhotos();
+  renderForm();cleanupPhotos();tgRenderSettings();tgFlush();
   const standalone=window.matchMedia("(display-mode: standalone)").matches||navigator.standalone;
   if(!standalone&&/iPhone|iPad|Android/i.test(navigator.userAgent))$("installNote").hidden=false;
   if("serviceWorker"in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("sw.js").catch(()=>{});

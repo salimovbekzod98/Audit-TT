@@ -1,5 +1,5 @@
 // Offline cache for Аудит ТТ. Bump VERSION after updating files.
-const VERSION = "audit-tt-v1";
+const VERSION = "audit-tt-v2";
 const CORE = [
   "./",
   "./index.html",
