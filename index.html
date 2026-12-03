@@ -655,8 +655,8 @@ async function tgCall(method,params,files,token){
   const fd=new FormData();
   Object.entries(params||{}).forEach(([k,v])=>{if(v!=null)fd.append(k,typeof v==="object"?JSON.stringify(v):String(v))});
   (files||[]).forEach(f=>fd.append(f.field,f.blob,f.name));
-  let r,j;
-  try{r=await fetch("https://api.telegram.org/bot"+(token||tg.token)+"/"+method,{method:"POST",body:fd})}catch(e){throw new TgErr("Нет связи с Telegram",0)}
+  let r,j;const empty=fd.keys().next().done; // Telegram answers 400 with no body to an empty multipart form
+  try{r=await fetch("https://api.telegram.org/bot"+(token||tg.token)+"/"+method,empty?{method:"POST"}:{method:"POST",body:fd})}catch(e){throw new TgErr("Нет связи с Telegram",0)}
   try{j=await r.json()}catch(e){throw new TgErr("Telegram ответил "+r.status,r.status)}
   if(!j.ok){const d=j.description||"";const ru=j.error_code===401||j.error_code===404?"Неверный токен бота":/chat not found/i.test(d)?"Чат не найден — бот не добавлен или его удалили":/blocked by the user/i.test(d)?"Вы остановили бота — откройте его и нажмите «Старт»":/kicked|not a member/i.test(d)?"Бота удалили из группы":d||"Ошибка "+r.status;throw new TgErr(ru,j.error_code||r.status,j.parameters)}
   return j.result;
